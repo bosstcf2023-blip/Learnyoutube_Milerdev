@@ -1,0 +1,427 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Finance Dashboard</title>
+  <style>
+    :root {
+      --bg:#0f172a;
+      --card:#1e293b;
+      --muted:#94a3b8;
+      --text:#e2e8f0;
+      --primary:#22c55e;
+      --warning:#f59e0b;
+      --danger:#ef4444;
+      --dark:#111827;
+    }
+    body { margin:0; font-family:system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--text); }
+    .container { max-width:1200px; margin:0 auto; padding:16px; }
+    .tabs { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:16px; }
+    .tab-btn { background:var(--card); border:1px solid #334155; color:var(--text); padding:8px 12px; border-radius:10px; cursor:pointer; }
+    .tab-btn.active { border-color:var(--primary); box-shadow:0 0 0 1px var(--primary) inset; }
+    .section { display:none; }
+    .section.active { display:block; }
+    .card { background:var(--card); border:1px solid #334155; border-radius:12px; padding:14px; margin-bottom:12px; }
+    .grid { display:grid; gap:10px; }
+    .grid-2 { grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); }
+    input, select, textarea, button { border-radius:8px; border:1px solid #475569; background:#0b1220; color:var(--text); padding:8px; }
+    button { cursor:pointer; }
+    .btn-primary { background:#166534; border-color:#15803d; }
+    .btn-warning { background:#92400e; border-color:#b45309; }
+    .btn-danger { background:#7f1d1d; border-color:#b91c1c; }
+    .badge { padding:3px 8px; border-radius:999px; font-size:12px; display:inline-block; }
+    .badge-ok { background:#14532d; }
+    .badge-watch { background:#78350f; }
+    .badge-npl { background:#111827; border:1px solid #374151; }
+    .badge-alert { background:#7c2d12; color:#fed7aa; margin-left:8px; }
+    table { width:100%; border-collapse:collapse; }
+    th, td { border-bottom:1px solid #334155; padding:8px; text-align:left; vertical-align:top; }
+    .muted { color:var(--muted); }
+    .pin-overlay { position:fixed; inset:0; background:rgba(2,6,23,.94); display:flex; align-items:center; justify-content:center; z-index:100; }
+    .pin-box { width:320px; }
+  </style>
+</head>
+<body>
+  <div id="pinOverlay" class="pin-overlay" hidden>
+    <div class="card pin-box">
+      <h3>🔒 ยืนยัน PIN</h3>
+      <p class="muted">กรุณากรอก PIN เพื่อเข้าใช้งาน (หมดอายุใน 60 นาที)</p>
+      <input id="pinInput" type="password" maxlength="4" placeholder="PIN" />
+      <div style="margin-top:10px;display:flex;gap:8px;align-items:center;">
+        <button id="pinSubmit" class="btn-primary">ยืนยัน</button>
+        <small id="pinError" style="color:#fca5a5"></small>
+      </div>
+    </div>
+  </div>
+
+  <div class="container">
+    <h2>Finance Dashboard</h2>
+    <div class="tabs">
+      <button class="tab-btn" data-tab="tab1">ภาพรวม</button>
+      <button class="tab-btn" data-tab="tab2">ลูกค้า</button>
+      <button class="tab-btn" data-tab="tab3">สัญญา</button>
+      <button class="tab-btn" data-tab="tab4">การชำระ</button>
+      <button class="tab-btn" data-tab="tab5">🛡️ Risk & Aging</button>
+      <button class="tab-btn" data-tab="tab6">ตัดหนี้สูญและจัดเก็บ (Written-off & Archive)</button>
+    </div>
+
+    <section id="tab1" class="section"><div class="card">คงส่วนเดิมของหน้า Overview ไว้</div></section>
+    <section id="tab2" class="section"><div class="card">คงส่วนเดิมของหน้าลูกค้าไว้</div></section>
+    <section id="tab3" class="section"><div class="card">คงส่วนเดิมของหน้าสัญญาไว้</div></section>
+    <section id="tab4" class="section"><div class="card">คงส่วนเดิมของหน้าชำระเงินไว้</div></section>
+
+    <section id="tab5" class="section">
+      <div class="card">
+        <h3>🛡️ Risk & Aging (คำนวณจากจำนวนงวดค้างจริง)</h3>
+        <p class="muted">เกณฑ์: 1–2 = ค้างชำระ, 3–5 = Watch List, 6+ = NPL Risk, และถ้า status เป็น npl_asset / npl_no_asset ให้เป็น NPL จริงทันที</p>
+      </div>
+      <div class="card">
+        <table>
+          <thead>
+            <tr>
+              <th>สัญญา</th><th>ลูกค้า</th><th>สถานะ Risk</th><th>งวดค้าง</th><th>ติดตาม</th>
+            </tr>
+          </thead>
+          <tbody id="riskTableBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="tab6" class="section">
+      <div class="card grid grid-2">
+        <div>
+          <h3>สิทธิ์ผู้ใช้งาน</h3>
+          <select id="roleSelect">
+            <option value="staff">Staff</option>
+            <option value="admin">Admin</option>
+          </select>
+          <p class="muted">Staff: เสนอ Written-off, Admin: ตัดบัญชีจริง</p>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>รออนุมัติ</h3>
+        <table>
+          <thead><tr><th>สัญญา</th><th>เหตุผลเสนอ</th><th>รายละเอียด</th><th>การดำเนินการ</th></tr></thead>
+          <tbody id="pendingWriteoffBody"></tbody>
+        </table>
+      </div>
+
+      <div class="card">
+        <h3>ตัดแล้ว</h3>
+        <table>
+          <thead><tr><th>สัญญา</th><th>วันที่ตัด</th><th>เหตุผล</th><th>Recoverable</th></tr></thead>
+          <tbody id="writtenOffBody"></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+<script>
+const LS_KEY = 'financeData';
+const PIN_KEY = 'dashboardPinUnlockUntil';
+const PIN_VALUE = '1234';
+const LOCK_MS = 60 * 60 * 1000;
+const THAI_ASSET_TYPES = {
+  car:'รถยนต์',
+  motorcycle:'มอเตอร์ไซค์',
+  land_house:'ที่ดิน/บ้าน',
+  cash_loan:'สินเชื่อ-เงินสด-กู้ยืม',
+  legal_enforcement:'บังคับคดี',
+  legal_cost:'ค.ช.จ (ค่าใช้จ่าย)',
+  other:'อื่นๆ'
+};
+
+function loadData() {
+  const raw = localStorage.getItem(LS_KEY);
+  const data = raw ? JSON.parse(raw) : {};
+  data.customers = Array.isArray(data.customers) ? data.customers : [];
+  data.contracts = Array.isArray(data.contracts) ? data.contracts : [];
+  data.payments = Array.isArray(data.payments) ? data.payments : [];
+  data.prepaidPayments = Array.isArray(data.prepaidPayments) ? data.prepaidPayments : [];
+  data.nextIds = data.nextIds || {};
+  data.contracts = data.contracts.map(c => ({
+    ...c,
+    status: c.status || 'active',
+    assetTypeCode: c.assetTypeCode || mapAssetToCode(c.assetType),
+    collection: {
+      letterSentDate: c.collection?.letterSentDate || '',
+      letterRound: c.collection?.letterRound || '',
+      letterDocNo: c.collection?.letterDocNo || '',
+      followupNote: c.collection?.followupNote || ''
+    },
+    writeoffSuggested: Boolean(c.writeoffSuggested),
+    writeoffSuggestion: {
+      suggestedBy: c.writeoffSuggestion?.suggestedBy || '',
+      suggestedAt: c.writeoffSuggestion?.suggestedAt || '',
+      suggestedReason: c.writeoffSuggestion?.suggestedReason || '',
+      suggestedNote: c.writeoffSuggestion?.suggestedNote || ''
+    },
+    writtenOffDate: c.writtenOffDate || '',
+    writtenOffReason: c.writtenOffReason || '',
+    recoverable: typeof c.recoverable === 'boolean' ? c.recoverable : true
+  }));
+  return data;
+}
+
+function mapAssetToCode(assetType) {
+  const entries = Object.entries(THAI_ASSET_TYPES);
+  const hit = entries.find(([, th]) => th === assetType);
+  return hit ? hit[0] : 'other';
+}
+
+function saveData() {
+  localStorage.setItem(LS_KEY, JSON.stringify(state.data));
+}
+
+function getCustomerName(customerId) {
+  return state.data.customers.find(c => c.id === customerId)?.name || '-';
+}
+
+function parseDate(s) {
+  if (!s) return null;
+  const d = new Date(s);
+  return isNaN(d.getTime()) ? null : d;
+}
+
+function monthsDiff(fromDate, toDate = new Date()) {
+  if (!fromDate) return 0;
+  return (toDate.getFullYear() - fromDate.getFullYear()) * 12 + (toDate.getMonth() - fromDate.getMonth());
+}
+
+function calcUnpaidInstallments(contract) {
+  if (typeof contract.unpaidInstallments === 'number') return Math.max(0, contract.unpaidInstallments);
+  const total = Number(contract.totalInstallments || contract.termMonths || 0);
+  const paid = state.data.payments.filter(p => p.contractId === contract.id).length;
+  return Math.max(0, total - paid);
+}
+
+function riskLabel(contract, unpaidInstallments) {
+  if (contract.status === 'npl_asset' || contract.status === 'npl_no_asset') {
+    return { text: 'NPL จริง', cls: 'badge-npl' };
+  }
+  if (unpaidInstallments >= 6) return { text: 'NPL Risk', cls: 'badge-npl' };
+  if (unpaidInstallments >= 3) return { text: 'Watch List', cls: 'badge-watch' };
+  if (unpaidInstallments >= 1) return { text: 'ค้างชำระ', cls: 'badge-ok' };
+  return { text: 'ปกติ', cls: 'badge-ok' };
+}
+
+function getLastPaymentDate(contractId) {
+  const paymentDates = state.data.payments
+    .filter(p => p.contractId === contractId && p.paymentDate)
+    .map(p => parseDate(p.paymentDate))
+    .filter(Boolean)
+    .sort((a,b) => b - a);
+  return paymentDates[0] || null;
+}
+
+function renderRisk() {
+  const body = document.getElementById('riskTableBody');
+  body.innerHTML = '';
+  state.data.contracts.forEach(contract => {
+    const unpaid = calcUnpaidInstallments(contract);
+    const risk = riskLabel(contract, unpaid);
+    const lastPay = getLastPaymentDate(contract.id);
+    const monthsSinceLastPayment = typeof contract.monthsSinceLastPayment === 'number'
+      ? contract.monthsSinceLastPayment
+      : monthsDiff(lastPay || parseDate(contract.lastPaymentDate));
+    const alert11 = monthsSinceLastPayment >= 11;
+
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td>
+        <b>${contract.contractNo || contract.id}</b><br>
+        <small class="muted">${THAI_ASSET_TYPES[contract.assetTypeCode] || THAI_ASSET_TYPES.other}</small>
+      </td>
+      <td>${getCustomerName(contract.customerId)}</td>
+      <td><span class="badge ${risk.cls}">${risk.text}</span>${alert11 ? '<span class="badge badge-alert">⚠️ 11M+</span>' : ''}</td>
+      <td>${unpaid}</td>
+      <td>
+        <div class="grid">
+          <input type="date" data-field="letterSentDate" value="${contract.collection.letterSentDate || ''}" data-id="${contract.id}">
+          <select data-field="letterRound" data-id="${contract.id}">
+            <option value="">รอบ จ.ม.</option>
+            <option value="1" ${contract.collection.letterRound==='1'?'selected':''}>1</option>
+            <option value="2" ${contract.collection.letterRound==='2'?'selected':''}>2</option>
+          </select>
+          <input placeholder="เลขที่เอกสาร" data-field="letterDocNo" value="${contract.collection.letterDocNo || ''}" data-id="${contract.id}">
+          <textarea placeholder="note ติดตาม" data-field="followupNote" data-id="${contract.id}">${contract.collection.followupNote || ''}</textarea>
+          <button class="btn-warning" data-action="saveCollection" data-id="${contract.id}">ออก จ.ม. / บันทึกติดตาม</button>
+        </div>
+      </td>`;
+    body.appendChild(tr);
+  });
+}
+
+function renderWriteoff() {
+  const pendingBody = document.getElementById('pendingWriteoffBody');
+  const doneBody = document.getElementById('writtenOffBody');
+  pendingBody.innerHTML = '';
+  doneBody.innerHTML = '';
+
+  state.data.contracts
+    .filter(c => c.writeoffSuggested && c.status !== 'written_off')
+    .forEach(c => {
+      const tr = document.createElement('tr');
+      tr.innerHTML = `
+        <td>${c.contractNo || c.id}<br><small class="muted">${getCustomerName(c.customerId)}</small></td>
+        <td>${c.writeoffSuggestion.suggestedReason || '-'}</td>
+        <td><small>${c.writeoffSuggestion.suggestedBy || '-'} ${c.writeoffSuggestion.suggestedAt || ''}</small><br>${c.writeoffSuggestion.suggestedNote || ''}</td>
+        <td>
+          <div class="grid">
+            <input placeholder="เหตุผลตัดบัญชีจริง" data-final-reason="${c.id}" />
+            <select data-final-recoverable="${c.id}">
+              <option value="true">Recoverable</option>
+              <option value="false">ไม่ recoverable</option>
+            </select>
+            <button class="btn-danger" data-action="finalWriteoff" data-id="${c.id}">Admin: ตัดบัญชีจริง</button>
+          </div>
+        </td>`;
+      pendingBody.appendChild(tr);
+    });
+
+  state.data.contracts
+    .filter(c => c.status === 'written_off')
+    .forEach(c => {
+      const tr = document.createElement('tr');
+      tr.innerHTML = `
+        <td>${c.contractNo || c.id}<br><small class="muted">${getCustomerName(c.customerId)}</small></td>
+        <td>${c.writtenOffDate || '-'}</td>
+        <td>${c.writtenOffReason || '-'}</td>
+        <td>
+          <label><input type="checkbox" data-toggle-recoverable="${c.id}" ${c.recoverable ? 'checked' : ''}/> ${c.recoverable ? 'Recoverable' : 'ไม่ recoverable'}</label>
+        </td>`;
+      doneBody.appendChild(tr);
+    });
+}
+
+function render() {
+  renderRisk();
+  renderWriteoff();
+}
+
+const state = { data: loadData(), role: sessionStorage.getItem('financeRole') || 'staff' };
+
+document.querySelectorAll('.tab-btn').forEach((btn, idx) => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+    document.querySelectorAll('.section').forEach(s => s.classList.remove('active'));
+    btn.classList.add('active');
+    document.getElementById(btn.dataset.tab).classList.add('active');
+  });
+  if (idx===0) btn.click();
+});
+
+document.body.addEventListener('click', (e) => {
+  const target = e.target;
+  const id = target.dataset.id;
+  if (target.dataset.action === 'saveCollection') {
+    const contract = state.data.contracts.find(c => String(c.id) === String(id));
+    if (!contract) return;
+    ['letterSentDate','letterRound','letterDocNo','followupNote'].forEach(f => {
+      const el = document.querySelector(`[data-field="${f}"][data-id="${id}"]`);
+      contract.collection[f] = el ? el.value : contract.collection[f];
+    });
+    saveData();
+    render();
+  }
+
+  if (target.dataset.action === 'finalWriteoff') {
+    if (state.role !== 'admin') {
+      alert('เฉพาะ Admin เท่านั้น');
+      return;
+    }
+    const contract = state.data.contracts.find(c => String(c.id) === String(id));
+    if (!contract) return;
+    const reasonEl = document.querySelector(`[data-final-reason="${id}"]`);
+    const recEl = document.querySelector(`[data-final-recoverable="${id}"]`);
+    contract.status = 'written_off';
+    contract.writtenOffDate = new Date().toISOString().slice(0,10);
+    contract.writtenOffReason = reasonEl?.value || contract.writeoffSuggestion.suggestedReason || 'ไม่ระบุ';
+    contract.recoverable = recEl ? recEl.value === 'true' : true;
+    saveData();
+    render();
+  }
+});
+
+document.body.addEventListener('change', (e) => {
+  const t = e.target;
+  if (t.dataset.toggleRecoverable) {
+    const contract = state.data.contracts.find(c => String(c.id) === String(t.dataset.toggleRecoverable));
+    if (!contract) return;
+    contract.recoverable = t.checked;
+    saveData();
+    renderWriteoff();
+  }
+});
+
+document.getElementById('roleSelect').value = state.role;
+document.getElementById('roleSelect').addEventListener('change', (e) => {
+  state.role = e.target.value;
+  sessionStorage.setItem('financeRole', state.role);
+});
+
+function ensurePinLock() {
+  const until = Number(localStorage.getItem(PIN_KEY) || 0);
+  const locked = Date.now() > until;
+  const overlay = document.getElementById('pinOverlay');
+  if (!locked) {
+    overlay.hidden = true;
+    return;
+  }
+  overlay.hidden = false;
+  document.getElementById('pinSubmit').onclick = () => {
+    const val = document.getElementById('pinInput').value;
+    if (val === PIN_VALUE) {
+      localStorage.setItem(PIN_KEY, String(Date.now() + LOCK_MS));
+      overlay.hidden = true;
+      document.getElementById('pinError').textContent = '';
+    } else {
+      document.getElementById('pinError').textContent = 'PIN ไม่ถูกต้อง';
+    }
+  };
+}
+
+function seedWriteoffSuggestionUI() {
+  // ปุ่มเสนอในหน้า Risk เพื่อให้ staff ทำได้
+  const tbody = document.getElementById('riskTableBody');
+  tbody.querySelectorAll('tr').forEach((tr, idx) => {
+    const c = state.data.contracts[idx];
+    const holder = document.createElement('div');
+    holder.className = 'card';
+    holder.style.marginTop = '6px';
+    holder.innerHTML = `
+      <input placeholder="เหตุผลเสนอ Written-off" data-suggest-reason="${c.id}">
+      <textarea placeholder="รายละเอียดเพิ่มเติม" data-suggest-note="${c.id}"></textarea>
+      <button class="btn-primary" data-action="suggestWriteoff" data-id="${c.id}">Staff: เสนอ Written-off</button>
+    `;
+    tr.children[4].appendChild(holder);
+  });
+}
+
+document.body.addEventListener('click', (e) => {
+  const t = e.target;
+  if (t.dataset.action === 'suggestWriteoff') {
+    const id = t.dataset.id;
+    const contract = state.data.contracts.find(c => String(c.id) === String(id));
+    if (!contract) return;
+    contract.writeoffSuggested = true;
+    contract.writeoffSuggestion = {
+      suggestedBy: state.role,
+      suggestedAt: new Date().toISOString(),
+      suggestedReason: document.querySelector(`[data-suggest-reason="${id}"]`)?.value || '',
+      suggestedNote: document.querySelector(`[data-suggest-note="${id}"]`)?.value || ''
+    };
+    saveData();
+    render();
+    seedWriteoffSuggestionUI();
+  }
+});
+
+render();
+seedWriteoffSuggestionUI();
+ensurePinLock();
+</script>
+</body>
+</html>
